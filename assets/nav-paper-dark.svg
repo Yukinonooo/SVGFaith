@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="196" height="36" viewBox="0 0 196 36">
+  <rect x="0.75" y="0.75" width="194.5" height="34.5" rx="9" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <g transform="translate(22.1, 9.5)" fill="none" stroke="#3FB9A8" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 2.5h6.5L14 6v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/><path d="M10 2.5V6h3.5"/><line x1="5.8" y1="9.2" x2="11.2" y2="9.2"/><line x1="5.8" y1="12" x2="9.8" y2="12"/>
+  </g>
+  <text x="46.1" y="22.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" font-weight="600" fill="#E6EDF3">arXiv · 2611.06048</text>
+</svg>

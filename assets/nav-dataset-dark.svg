@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="196" height="36" viewBox="0 0 196 36">
+  <rect x="0.75" y="0.75" width="194.5" height="34.5" rx="9" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <g transform="translate(35.7, 9.5)" fill="none" stroke="#3FB9A8" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="8.5" cy="4.5" rx="5.5" ry="2.3"/><path d="M3 4.5v4c0 1.27 2.46 2.3 5.5 2.3S14 9.77 14 8.5v-4"/><path d="M3 8.5v4c0 1.27 2.46 2.3 5.5 2.3S14 13.77 14 12.5v-4"/>
+  </g>
+  <text x="59.7" y="22.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" font-weight="600" fill="#E6EDF3">Benchmark · HF</text>
+</svg>

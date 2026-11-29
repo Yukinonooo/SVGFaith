@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="196" height="36" viewBox="0 0 196 36">
+  <rect x="0.75" y="0.75" width="194.5" height="34.5" rx="9" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <g transform="translate(48.6, 9.5)" fill="none" stroke="#3FB9A8" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="5 5.2 8.8 8.8 5 12.4"/><line x1="9.8" y1="12.4" x2="13.5" y2="12.4"/>
+  </g>
+  <text x="72.6" y="22.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" font-weight="600" fill="#E6EDF3">Quick Start</text>
+</svg>
