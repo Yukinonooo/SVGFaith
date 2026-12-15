@@ -1,4 +1,4 @@
-"""Run SVGFaith-Score on one prompt and one rendered image.
+"""Run SVGFaith-Score on a prompt and rendered image or a JSONL file.
 
 The released score is three steps:
 
@@ -18,6 +18,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
+from collections import OrderedDict
+from os import PathLike
 from pathlib import Path
 
 from PIL import Image
@@ -223,6 +226,13 @@ def _yes_no_probability(model, processor, image: Image.Image, question: str, pol
     return binary_probability(float(scores[yes_id]), float(scores[no_id]))
 
 
+def _decompose(prompt, model, tokenizer, max_new_tokens):
+    content = _generate_text(
+        model, tokenizer, decomposer_messages(prompt), max_new_tokens,
+    )
+    return questions_from_generation(content)
+
+
 def score_prompt_and_image(
     prompt: str,
     image_path: Path,
@@ -233,13 +243,11 @@ def score_prompt_and_image(
     max_new_tokens: int = DECOMPOSER_MAX_NEW_TOKENS,
 ) -> dict:
     """Return the SVGFaith-Score and the per-question probabilities."""
-    content = _generate_text(
-        decomposer,
-        decomposer_tokenizer,
-        decomposer_messages(prompt),
-        max_new_tokens,
-    )
-    questions = questions_from_generation(content)
+    questions = _decompose(prompt, decomposer, decomposer_tokenizer, max_new_tokens)
+    return _score_questions(questions, image_path, vqa_model, vqa_processor)
+
+
+def _score_questions(questions, image_path, vqa_model, vqa_processor):
     image = prepare_image(image_path)
     probabilities = [
         _yes_no_probability(
@@ -259,7 +267,7 @@ def score_prompt_and_image(
     return {
         "score": score,
         "questions": [
-            {**question, "probability": probability}
+            {**question, "parents": list(question["parents"]), "probability": probability}
             for question, probability in zip(questions, probabilities)
         ],
     }
@@ -272,7 +280,7 @@ def _load_pair(model_id: str, processor: bool):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = AutoModelForImageTextToText.from_pretrained(
         model_id,
-        torch_dtype=torch.bfloat16,
+        dtype=torch.bfloat16,
         trust_remote_code=True,
     )
     model.to(device).eval()
@@ -283,43 +291,147 @@ def _load_pair(model_id: str, processor: bool):
     return model, reader
 
 
+class SVGFaith:
+    """Reuse a scorer across calls. By default only one checkpoint is held at a time.
+
+    Each call processes all distinct prompts before visual verification. The
+    bounded LRU stores question graphs, never images or scores. Set
+    keep_resident=True to retain both models when memory permits.
+    """
+
+    def __init__(
+        self,
+        decomposer: str = DECOMPOSER_ID,
+        vqa: str = VQA_ID,
+        *,
+        max_new_tokens: int = DECOMPOSER_MAX_NEW_TOKENS,
+        cache_size: int = 256,
+        keep_resident: bool = False,
+    ):
+        if max_new_tokens < 1 or cache_size < 0:
+            raise ValueError("max_new_tokens must be positive and cache_size nonnegative")
+        self._ids = (decomposer, vqa)
+        self._max_new_tokens = max_new_tokens
+        self._cache_size = cache_size
+        self._keep_resident = keep_resident
+        self._cache = OrderedDict()
+        self._models = {}
+
+    def _pair(self, *, visual: bool):
+        if visual not in self._models:
+            if not self._keep_resident:
+                self._models.clear()
+            self._models[visual] = _load_pair(self._ids[int(visual)], processor=visual)
+        return self._models[visual]
+
+    def clear_cache(self):
+        """Forget cached question graphs."""
+        self._cache.clear()
+
+    def close(self):
+        """Release references to both checkpoints and all cached prompts."""
+        self._models.clear()
+        self.clear_cache()
+
+    def _questions(self, prompt):
+        if prompt in self._cache:
+            self._cache.move_to_end(prompt)
+            return self._cache[prompt]
+        graph = _decompose(prompt, *self._pair(visual=False), self._max_new_tokens)
+        if self._cache_size:
+            self._cache[prompt] = graph
+            if len(self._cache) > self._cache_size:
+                self._cache.popitem(last=False)
+        return graph
+
+    def score(self, prompts, images, *, return_details: bool = False):
+        """Score a string/path pair or two equal-length iterables, preserving order.
+
+        Returns a float or list of floats. With return_details=True each float
+        is replaced by a dict with score and questions. Invalid inputs raise.
+        """
+        single = isinstance(prompts, str)
+        if single != isinstance(images, (str, PathLike)):
+            raise TypeError("pass one prompt and path, or two sequences")
+        texts = [prompts] if single else list(prompts)
+        paths = [images] if single else list(images)
+        if len(texts) != len(paths):
+            raise ValueError("prompts and images must have equal length")
+        for index, (text, path) in enumerate(zip(texts, paths)):
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError(f"invalid prompt at index {index}")
+            if not isinstance(path, (str, PathLike)):
+                raise TypeError(f"expected image path at index {index}")
+            if not Path(path).is_file():
+                raise FileNotFoundError(path)
+        graphs = {text: self._questions(text) for text in dict.fromkeys(texts)}
+        results = []
+        for text, path in zip(texts, paths):
+            result = _score_questions(graphs[text], Path(path), *self._pair(visual=True))
+            results.append(result if return_details else result["score"])
+        return results[0] if single else results
+
+
+def _read_batch(path: Path) -> list[dict]:
+    rows = []
+    with path.open(encoding="utf-8") as handle:
+        for line_number, line in enumerate(handle, 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{path}:{line_number}: {exc.msg}") from exc
+            if not isinstance(row, dict) or not all(
+                isinstance(row.get(key), str) and row[key].strip() for key in ("prompt", "image")
+            ):
+                raise ValueError(f"{path}:{line_number}: expected prompt and image strings")
+            if "score" in row or "questions" in row:
+                raise ValueError(f"{path}:{line_number}: score and questions are reserved")
+            rows.append(row)
+    if not rows:
+        raise ValueError(f"{path}: no input rows")
+    return rows
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prompt", required=True)
-    parser.add_argument("--image", required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--prompt")
+    source.add_argument("--input", type=Path, help="JSONL with prompt and image fields")
+    parser.add_argument("--image", type=Path, help="Rendered PNG or JPEG for --prompt")
+    parser.add_argument("--output", type=Path, help="New output file (default: stdout)")
     parser.add_argument("--decomposer", default=DECOMPOSER_ID)
     parser.add_argument("--vqa", default=VQA_ID)
     parser.add_argument("--max-new-tokens", type=int, default=DECOMPOSER_MAX_NEW_TOKENS)
     args = parser.parse_args()
-    # The paper run served one 9B model at a time. Unload the decomposer
-    # before loading the VQA model so both do not have to stay resident.
-    decomposer, tokenizer = _load_pair(args.decomposer, processor=False)
-    content = _generate_text(
-        decomposer,
-        tokenizer,
-        decomposer_messages(args.prompt),
-        args.max_new_tokens,
-    )
-    del decomposer, tokenizer
-    questions = questions_from_generation(content)
-    image = prepare_image(args.image)
-    vqa, processor = _load_pair(args.vqa, processor=True)
-    probabilities = [
-        _yes_no_probability(vqa, processor, image, question["question"], question["polarity"])
-        for question in questions
-    ]
-    result = {
-        "score": unique_ancestor_score(
-            probabilities,
-            parent_index_lists(questions),
-            alpha=0.5,
-        ),
-        "questions": [
-            {**question, "probability": probability}
-            for question, probability in zip(questions, probabilities)
-        ],
-    }
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if (args.prompt is None) != (args.image is None):
+        parser.error("use --prompt and --image together, or --input alone")
+    if args.output and args.output.exists():
+        parser.error(f"output already exists: {args.output}")
+    metric = SVGFaith(args.decomposer, args.vqa, max_new_tokens=args.max_new_tokens)
+    try:
+        if args.input is None:
+            result = metric.score(args.prompt, args.image, return_details=True)
+            output = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+        else:
+            rows = _read_batch(args.input)
+            results = metric.score(
+                [row["prompt"] for row in rows],
+                [args.input.parent / row["image"] for row in rows],
+                return_details=True,
+            )
+            output = "".join(
+                json.dumps({**row, **result}, ensure_ascii=False) + "\n"
+                for row, result in zip(rows, results)
+            )
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    if args.output:
+        with args.output.open("x", encoding="utf-8") as handle:
+            handle.write(output)
+    else:
+        sys.stdout.write(output)
 
 
 if __name__ == "__main__":

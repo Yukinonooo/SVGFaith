@@ -1,0 +1,2 @@
+include PACKAGE.md requirements.txt CITATION.bib
+recursive-include svgfaith/prompts *.txt *.json
