@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "svgfaith"
+version = "0.1.0"
+description = "SVGFaith-Score: prompt faithfulness for rendered text-to-SVG outputs"
+readme = "PACKAGE.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["text-to-svg", "svg", "evaluation", "faithfulness", "vision-language"]
+dynamic = ["dependencies"]
+
+[project.urls]
+Repository = "https://github.com/Yukinonooo/SVGFaith"
+Paper = "https://arxiv.org/abs/2611.06048"
+Examples = "https://xvision-lab.com/#svgfaith"
+Issues = "https://github.com/Yukinonooo/SVGFaith/issues"
+
+[project.scripts]
+svgfaith = "svgfaith.infer:main"
+
+[tool.setuptools]
+packages = ["svgfaith"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+svgfaith = ["prompts/*.txt", "prompts/*.json"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}

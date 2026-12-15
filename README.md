@@ -1,3 +1,48 @@
+# SVGFaith-Score
+
+**Original prompt + rendered SVG → a faithfulness score in [0, 1] and per-requirement probabilities.** No reference image or benchmark download is required. Keep separate checks for aesthetics, code quality and editability.
+
+[Try eight precomputed examples](https://xvision-lab.com/#svgfaith) · [Python and JSONL reference](PACKAGE.md) · [Paper](https://arxiv.org/abs/2611.06048) · [中文版](README_zh.md)
+
+## Quick Start
+
+Install from source with Python 3.10+ or run `python -m pip install .` from the repository root.
+
+```bash
+python -m pip install "git+https://github.com/Yukinonooo/SVGFaith.git"
+svgfaith --prompt "A red apple on a white table, with no text." --image output.png
+```
+
+```python
+from svgfaith import SVGFaith
+
+metric = SVGFaith()
+prompt = "A navy whale above a gold starfish."
+scores = metric.score(prompts=[prompt, prompt], images=["a.png", "b.png"])
+details = metric.score(prompt, "a.png", return_details=True)
+print(scores, details["questions"])
+metric.close()
+```
+
+### Batch scoring
+
+Each line contains a prompt and a rendered PNG/JPEG path relative to the input file. Reuse your existing renders.
+
+```json
+{"id":"a","prompt":"A navy whale above a gold starfish.","image":"a.png"}
+{"id":"b","prompt":"A navy whale above a gold starfish.","image":"b.png"}
+```
+
+```bash
+svgfaith --input inputs.jsonl --output scored.jsonl
+```
+
+Each output row retains its input fields and order, adding `score` and `questions`. Errors stop the batch. No rows are skipped, no fallback scores are added and existing files are never overwritten. The original single-image CLI `python -m svgfaith.infer --prompt "..." --image output.png` remains available.
+
+**Resources and caching.** First inference downloads two 9B checkpoints. [SVGFaith-Decomposer](https://huggingface.co/Yukinonooo/SVGFaith-Decomposer) uses thinking for decomposition. [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) checks each requirement with thinking disabled. Models load sequentially by default. Each distinct prompt is decomposed once per batch, with up to 256 graphs cached across calls per instance. Images are not cached. Use `SVGFaith(keep_resident=True)` if both models fit.
+
+## Benchmark and paper
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark.png">
   <img alt="SVGFaith: A Two-Layer Meta-Evaluation of Faithfulness Metrics for Text-to-SVG Generation" src="assets/hero-banner.png" width="100%">
@@ -143,19 +188,14 @@ $$g_i = q_i \prod_{j \in \text{Anc}(i)} \bigl((1 - \alpha) + \alpha \, q_j\bigr)
 
 Counting each distinct ancestor once ensures that diamond dependencies in the graph never double-penalize the same prerequisite. Inspecting $q_i$ alongside $g_i$ reveals both direct visual failures and discounts inherited from missing parent objects.
 
-## Quick Start
+## Check the released scores
 
-### 1. Installation
+Run these commands in the source repository. They aggregate existing predictions without running inference.
 
 ```bash
 git clone https://github.com/Yukinonooo/SVGFaith.git
 cd SVGFaith
-pip install -r requirements.txt
 ```
-
-### 2. Reproduce Paper Numbers from Released Scores
-
-All per-pair SVGFaith-Score outputs used in the paper are included under [`scores/`](scores/). You can verify the reported Arena and Diagnostic accuracies locally in under a second (no GPU required):
 
 ```bash
 # Default tie margin (tau = 0.01)
@@ -178,55 +218,12 @@ SVGFaith-Diagnostic text: n=921 win/tie/loss=881/14/26 micro=0.956569
   equal-axis accuracy=0.952686
 ```
 
-### 3. Score a Prompt and Rendered SVG Image
-
-Run end-to-end SVGFaith-Score inference on any prompt and rasterized SVG image (PNG or JPG):
-
-```bash
-python -m svgfaith.infer \
-  --prompt "A red apple on a white table, with no text." \
-  --image path/to/rendered_svg.png
-```
-
-To fit comfortably on a single GPU, `svgfaith.infer` runs [Yukinonooo/SVGFaith-Decomposer](https://huggingface.co/Yukinonooo/SVGFaith-Decomposer) first (`temperature=0`, thinking enabled), recovers the atomic requirement graph via [`svgfaith/salvage.py`](svgfaith/salvage.py), frees the decomposer from memory, and then scores every requirement with [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B). It prints both the aggregated score and the per-question breakdown as JSON:
-
-```json
-{
-  "score": 0.9142,
-  "questions": [
-    {
-      "id": 1,
-      "question": "Is there an apple?",
-      "polarity": "present",
-      "parents": [],
-      "probability": 0.9881
-    },
-    {
-      "id": 2,
-      "question": "Is the apple red?",
-      "polarity": "present",
-      "parents": [1],
-      "probability": 0.9645
-    },
-    {
-      "id": 3,
-      "question": "Is the image free of any text?",
-      "polarity": "absent",
-      "parents": [],
-      "probability": 0.7958
-    }
-  ]
-}
-```
-
-If you are scoring many candidates per prompt in Python, import `score_prompt_and_image` from [`svgfaith/infer.py`](svgfaith/infer.py) or `unique_ancestor_score` directly from `svgfaith` to keep both models resident.
-
-### 4. Download the Full Benchmark Dataset
+## Download the Full Benchmark Dataset
 
 The full benchmark (rendered PNGs, SVG sources, metadata, and human annotations) is hosted on Hugging Face at [Yukinonooo/SVGFaith](https://huggingface.co/datasets/Yukinonooo/SVGFaith):
 
 ```bash
-huggingface-cli download Yukinonooo/SVGFaith --repo-type dataset --local-dir svgfaith-data
+hf download Yukinonooo/SVGFaith --repo-type dataset --local-dir svgfaith-data
 ```
 
 - `diagnostic/manifest.jsonl` indexes all 1,842 controlled contrastive pairs across the eight axes and two evaluation directions.
@@ -236,6 +233,7 @@ huggingface-cli download Yukinonooo/SVGFaith --repo-type dataset --local-dir svg
 
 ```text
 SVGFaith/
+├── PACKAGE.md
 ├── svgfaith/
 │   ├── infer.py        End-to-end SVGFaith-Score CLI & Python entry (Decomposer + Qwen3.5-9B VQA)
 │   ├── aggregate.py    Unique-ancestor prerequisite gating (alpha = 0.5)

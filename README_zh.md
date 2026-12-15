@@ -1,3 +1,48 @@
+# SVGFaith-Score
+
+**一条原始提示词 + 一张 SVG 渲染图 → 0–1 忠实度分数和逐项满足概率。** 不需要参考图，也不用下载评测集。可与已有指标并列使用。美感、源码结构与可编辑性需要单独评估。
+
+[在线试 8 组预计算案例](https://xvision-lab.com/#svgfaith) · [Python 与 JSONL 接口](PACKAGE.md) · [论文](https://arxiv.org/abs/2611.06048) · [English](README.md)
+
+## 快速上手
+
+在 Python 3.10+ 环境中从源码安装，在本仓库根目录也可直接执行 `python -m pip install .`。
+
+```bash
+python -m pip install "git+https://github.com/Yukinonooo/SVGFaith.git"
+svgfaith --prompt "A red apple on a white table, with no text." --image output.png
+```
+
+```python
+from svgfaith import SVGFaith
+
+metric = SVGFaith()
+prompt = "A navy whale above a gold starfish."
+scores = metric.score(prompts=[prompt, prompt], images=["a.png", "b.png"])
+details = metric.score(prompt, "a.png", return_details=True)
+print(scores, details["questions"])
+metric.close()
+```
+
+### 批量打分
+
+每行保留原始提示词和已渲染的 PNG/JPEG 路径（相对输入文件解析），无需重新生成。
+
+```json
+{"id":"a","prompt":"A navy whale above a gold starfish.","image":"a.png"}
+{"id":"b","prompt":"A navy whale above a gold starfish.","image":"b.png"}
+```
+
+```bash
+svgfaith --input inputs.jsonl --output scored.jsonl
+```
+
+按原顺序追加 `score` 和 `questions` 字段。错误会中止本批，不自动丢样或补分，不覆盖已有文件。原单图入口 `python -m svgfaith.infer --prompt "..." --image output.png` 继续可用。
+
+**资源和缓存**　首次推理会下载两套 9B 权重。默认先用 [SVGFaith-Decomposer](https://huggingface.co/Yukinonooo/SVGFaith-Decomposer) 拆解提示词（思考开启），再用 [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) 逐图逐项核验（思考关闭）。两阶段顺序加载，同批相同提示词只拆解一次。每个实例跨调用最多缓存 256 份拆解结果，不缓存图片。显存充足时可以用 `SVGFaith(keep_resident=True)` 让两个模型常驻。
+
+## 关于基准与论文
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark.png">
   <img alt="SVGFaith：面向文本生成 SVG 忠实度指标的双层元评估基准" src="assets/hero-banner.png" width="100%">
@@ -143,19 +188,14 @@ $$g_i = q_i \prod_{j \in \text{Anc}(i)} \bigl((1 - \alpha) + \alpha \, q_j\bigr)
 
 按去重祖先集合而非路径连乘，可避免菱形依赖图对同一前置条件重复扣分；同时对比原始得分 $q_i$ 与门控后得分 $g_i$，即可一眼区分“当前属性自身画错”与“受前置物体缺失连带扣分”。
 
-## 快速上手
+## 复核已发布分数
 
-### 1. 环境安装
+在源码仓库执行以下命令。这里只统计已发布的分数，不会运行模型。
 
 ```bash
 git clone https://github.com/Yukinonooo/SVGFaith.git
 cd SVGFaith
-pip install -r requirements.txt
 ```
-
-### 2. 从仓库自带预测文件复现论文主表
-
-本仓库 [`scores/`](scores/) 目录已内置论文发布的全部样本对得分文件，无需 GPU，不到一秒即可在本地核验 Arena 与两个 Diagnostic 方向的准确率：
 
 ```bash
 # 默认平局容差（tau = 0.01）
@@ -178,55 +218,12 @@ SVGFaith-Diagnostic text: n=921 win/tie/loss=881/14/26 micro=0.956569
   equal-axis accuracy=0.952686
 ```
 
-### 3. 对单条提示词与渲染图打分
-
-对任意提示词和渲染后的位图（PNG 或 JPG）运行完整的 SVGFaith-Score 推理流程：
-
-```bash
-python -m svgfaith.infer \
-  --prompt "A red apple on a white table, with no text." \
-  --image path/to/rendered_svg.png
-```
-
-为降低单卡显存占用，`svgfaith.infer` 会先加载 [Yukinonooo/SVGFaith-Decomposer](https://huggingface.co/Yukinonooo/SVGFaith-Decomposer) 生成问题依赖图，释放显存后再加载 [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) 逐条计算概率，并输出总分与每道子问题的明细 JSON：
-
-```json
-{
-  "score": 0.9142,
-  "questions": [
-    {
-      "id": 1,
-      "question": "Is there an apple?",
-      "polarity": "present",
-      "parents": [],
-      "probability": 0.9881
-    },
-    {
-      "id": 2,
-      "question": "Is the apple red?",
-      "polarity": "present",
-      "parents": [1],
-      "probability": 0.9645
-    },
-    {
-      "id": 3,
-      "question": "Is the image free of any text?",
-      "polarity": "absent",
-      "parents": [],
-      "probability": 0.7958
-    }
-  ]
-}
-```
-
-若需在批量评测或强化学习训练中常驻两个模型复用推理，可直接从 [`svgfaith/infer.py`](svgfaith/infer.py) 导入 `score_prompt_and_image`，或从 `svgfaith` 导入 `unique_ancestor_score`。
-
-### 4. 下载完整基准数据集
+## 下载完整基准数据集
 
 完整评测基准（含渲染 PNG、SVG 源码、元数据与人工标注结果）托管在 Hugging Face 数据集 [Yukinonooo/SVGFaith](https://huggingface.co/datasets/Yukinonooo/SVGFaith)：
 
 ```bash
-huggingface-cli download Yukinonooo/SVGFaith --repo-type dataset --local-dir svgfaith-data
+hf download Yukinonooo/SVGFaith --repo-type dataset --local-dir svgfaith-data
 ```
 
 - `diagnostic/manifest.jsonl`：索引全部 1,842 对受控对比样本（涵盖 8 个能力维度与图像/文本两个方向）。
@@ -236,6 +233,7 @@ huggingface-cli download Yukinonooo/SVGFaith --repo-type dataset --local-dir svg
 
 ```text
 SVGFaith/
+├── PACKAGE.md
 ├── svgfaith/
 │   ├── infer.py        SVGFaith-Score 端到端推理入口（Decomposer 拆解 + Qwen3.5-9B 视觉核验）
 │   ├── aggregate.py    唯一祖先软门控汇聚（alpha = 0.5）
